@@ -1,0 +1,35 @@
+name: Documentação
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Instalar ferramentas documentais
+        run: python -m pip install -r requirements.txt
+      - name: Testar verificador, incluindo casos negativos
+        run: python -m unittest discover -s tests -v
+      - name: Gerar site com validação estrita
+        run: python -m mkdocs build --strict
+      - name: Validar JSON, links, âncoras e recursos locais
+        run: python scripts/check_docs.py --site-dir site
+      - name: Disponibilizar site para revisão, sem deploy
+        uses: actions/upload-artifact@v4
+        with:
+          name: medis-docs-site
+          path: site/
+          if-no-files-found: error
+          retention-days: 7
