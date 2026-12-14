@@ -1,47 +1,23 @@
-# Componentes do Ecossistema
+# Componentes do ecossistema
 
-## Sumário
+**Natureza:** responsabilidades-alvo. **Base:** [arquitetura](arquitetura-geral.md).
 
-Esta página descreve componentes principais e papéis no sistema.
+| Componente | Responsabilidade | Não deve fazer |
+|---|---|---|
+| `medis-front` | UI Next.js, sessão consultada no servidor, formulários, recuperação, histórico, perfil, mapas e ADMIN | Chamar Django; escolher dono/versão/hash; recalcular resultado; guardar JWT em storage |
+| `medis-back` | Sessão, RBAC, ownership, regras, gateway, snapshots, intenções, histórico e agregações | Repassar PII ao modelo; repetir inferência automaticamente; inventar fallback clínico/geográfico |
+| API Django | Token de serviço, catálogo/schema publicados, params, registry e respostas normalizadas | Autorizar paciente; carregar pickle; aceitar flags de upload como publicação/aprovação |
+| Worker de publicação | Consumir validações persistidas e registrar relatório técnico | Confundir sucesso técnico com aprovação clínica |
+| Supervisor | IPC privado, referências controladas, criação/encerramento de sandbox | Receber segredos web; aceitar comandos/caminhos arbitrários do cliente |
+| Sandbox | Carregar artefato e validar/inferir sob limites | Acessar rede, segredos, registry ou escrita no pacote |
+| PostgreSQL | Domínio e histórico do backend | Servir binários de modelo ou funcionar como interface direta de integração Django |
+| Registry e storage | Estados duráveis, identidades/hashes, relatórios e pacotes imutáveis | Descobrir publicação por simples presença de diretório/flag JSON |
+| `medis-docs` | Requisitos, contratos, decisões e runbooks | Declarar release/validação clínica com base em planejamento |
 
-## `medis-front`
+Worker, supervisor e sandbox são componentes de execução de `medis-modelos`, não novos repositórios. Geocodificação é dependência externa opcional do backend, sujeita a finalidade e privacidade.
 
-Frontend em Next.js responsável por experiência do usuário.
+## Fronteiras de validação
 
-### Responsabilidades principais
-- autenticação no cliente
-- navegação por fluxos de doença e triagem
-- dashboard geográfico
-- área administrativa
-- integração com backend e serviço de modelos
+Frontend valida experiência; backend valida negócio e autorização; Django valida protocolo/params; supervisor valida referências/recursos; runner valida compatibilidade do artefato. Resposta atravessa validação de saída em sentido inverso.
 
-## `medis-back`
-
-Backend em NestJS responsável por domínio transacional.
-
-### Responsabilidades principais
-- autenticação JWT
-- persistência em PostgreSQL via Prisma
-- CRUD de entidades clínicas
-- registro de triagens
-- integração com predição
-- suporte a mapas de calor e geocodificação
-
-## `medis-modelos`
-
-Serviço Django responsável por catálogo e execução de modelos.
-
-### Responsabilidades principais
-- listar modelos
-- expor schema/metadados de entrada
-- executar predição
-- padronizar resposta dos modelos
-- reutilizar modelos carregados
-
-## Banco de dados
-
-PostgreSQL usado pelo backend como base principal de persistência.
-
-## Documentação central
-
-`medis-docs` consolida visão transversal do ecossistema para reduzir dependência de conhecimento tácito.
+Falhar em uma fronteira não permite pular outra. Veja [runtime](../repositorios/medis-modelos/runtime.md) e [ambiente](../operacao/ambiente.md).

@@ -1,874 +1,244 @@
-# Contratos Entre Serviços
+# Contratos HTTP do MeDiS
 
-## Objetivo
+**Natureza:** referência consolidada do contrato-alvo. Não certifica disponibilidade de todas as rotas em qualquer checkout. **Base e compatibilidade:** [fontes](fontes-e-escopo.md).
 
-Registrar contratos HTTP atualmente implementados entre `medis-front`, `medis-back` e `medis-modelos`.
+Esta página é a referência HTTP central no site. [Submissões](submissoes.md) detalha idempotência/recuperação; [metadata](../repositorios/medis-modelos/contrato-metadata.md) define pacote/schema. Não existem APIs frontend → Django.
 
-Esta página descreve o estado do código. Não representa necessariamente o contrato desejado para produção.
+## Convenções
 
-## Endereços locais
+- JSON UTF-8; datas ISO 8601 UTC; IDs UUID; slugs `snake_case` minúsculo.
+- Probabilidades são números finitos `0..1`, não percentuais HTTP.
+- Cliente envia somente campos do DTO; identidade vem da sessão.
+- API pública significa API do gateway, não acesso anônimo.
+- Exemplos são sintéticos/ilustrativos; hashes mostrados não identificam pacote publicável.
+- Respostas de sessão/submissão usam `Cache-Control: no-store`.
+- `X-Request-ID` UUID válido é aceito ou gerado pelo backend e devolvido para correlação. Não substitui chave idempotente nem UUID interno de inferência.
 
-| Serviço | Endereço local | Base |
-|---|---:|---|
-| Frontend | `http://localhost:3000` | — |
-| Backend | `http://localhost:3030` | `/` |
-| Serviço de modelos | `http://localhost:8000` | `/modelos/` |
+Portas locais usuais: frontend `3000`, backend `3030`, Django privado `8000`. Endereços são configuração, não URL fixa no bundle. Veja [variáveis](../operacao/variaveis-de-ambiente.md).
 
-O frontend define esses endereços em `src/utils/consts.ts`.
+## Autenticação e autorização
 
-## Regras gerais
+Frontend usa cookie HttpOnly com `withCredentials`; não injeta bearer JWT de `localStorage`. Backend define papel/ownership. Nenhum `userId` do formulário escolhe dono.
 
-### Backend
+| Operação | Anônimo | USER | ADMIN |
+|---|---|---|---|
+| Conteúdo público de doença | Sim | Sim | Sim |
+| Consultar sessão, configuração/schema ativos | Não | Próprio acesso | Próprio acesso |
+| Submeter, consultar submissão e histórico, excluir triagem | Não | Próprios | Próprios |
+| Editar perfil/credenciais | Não | Self-service | Self-service, sem atalho |
+| Catálogo completo/versões, upload, validação, publicação, rollback | Não | Não | Sim |
+| Administrar domínio, associações e modo ativo | Não | Não | Sim |
 
-- API NestJS escuta na porta `3030`
-- `ValidationPipe` global aplica transformação de tipos
-- CORS aceita atualmente `http://localhost:3000` e `http://localhost:3030`
-- autenticação usa `Authorization: Bearer <JWT>`
-- `AuthGuard` é global
-- rotas marcadas com `@Public()` não exigem autenticação no guard atual
+Geodados têm controles próprios: acesso autenticado não basta para declarar qualquer resolução segura. [Política geo](../regras-negocio/geodados.md) e permissões finais E5 precisam fechamento.
 
-### Serviço de modelos
+## 1. Sessão e cadastro
 
-- API Django é montada sob `/modelos/`
-- endpoints usam JSON, exceto importação/atualização de arquivos
-- slug é normalizado para minúsculas e substitui hífen por underscore
-- respostas de erro nem sempre seguem um único formato histórico
+| Método e rota | Semântica |
+|---|---|
+| `POST /auth/register` | Cadastro validado; senha/confirmação; cria USER e retorna projeção segura |
+| `POST /auth/login` | Credenciais; define cookie e retorna `{ "user": ... }`, sem token legível no corpo |
+| `GET /auth/me` | Sessão própria confirmada pelo backend; sem `:id` |
+| `POST /auth/logout` | Limpa cookie; sucesso `204` |
 
-### Frontend
-
-- usa Axios para chamadas
-- chamadas ao backend passam pelo cliente `api`
-- chamadas ao serviço de modelos usam Axios diretamente
-- chamadas ao backend incluem JWT pelo interceptor
-- chamadas diretas ao Django não passam pelo interceptor do backend
-
----
-
-# 1. Frontend -> Backend
-
-Base local:
-
-```text
-http://localhost:3030
-```
-
-## 1.1 Autenticação
-
-### Login
-
-```http
-POST /auth/login
-Content-Type: application/json
-```
-
-Request:
+Login:
 
 ```json
 {
   "email": "usuario@example.com",
-  "password": "senha"
+  "password": "senha-sintetica-de-exemplo"
 }
 ```
 
-Response de sucesso:
+Resposta do login:
 
 ```json
 {
-  "access_token": "<jwt>",
   "user": {
-    "id": "uuid",
+    "id": "11111111-1111-4111-8111-111111111111",
     "email": "usuario@example.com",
-    "name": "Nome do usuário",
+    "name": "Usuário sintético",
     "role": "USER"
   }
 }
 ```
 
-Regras de validação:
+`GET /auth/me` retorna projeção própria com `id`, `email`, `name`, `role` e datas. Nunca senha/hash. Cadastro de referência requer `name`, `email`, `password`, `confirm_password`, `address`, `phone`, `city`, `cpf`, `birthdate`, `number`, `complement`, `cep`, `uf`, `gender`; validar pelo `SignUpDto`. Não adicionar papel ou campos internos ao payload.
 
-- `email` deve ser válido
-- `password` é obrigatório
+Edição self-service e senha **não têm novas rotas definidas aqui**: ver [perfil](../regras-negocio/perfil.md) e [P01](../decisoes/pendencias.md#p01-perfil-e-credenciais).
 
-### Cadastro
+## 2. Conteúdo e configuração ativa
 
-```http
-POST /auth/register
-Content-Type: application/json
-```
+| Método e rota | Acesso/semântica |
+|---|---|
+| `GET /diseases` | Público; lista resumida |
+| `GET /diseases/:id` | Público; conteúdo e relações clínicas |
+| `GET /diseases/main` | Compatibilidade; critério de doença principal não é prioridade clínica definida |
+| `POST/PATCH/DELETE /diseases[/:id]` | ADMIN; não escolher modo ativo no PATCH genérico |
+| `GET /api/v1/diseases/:id/triage-config` | USER/ADMIN; configuração ativa |
+| `PUT /api/v1/admin/diseases/:id/triage-config` | ADMIN; escolha explícita de modo |
 
-Request atual:
+Representação RULES:
 
 ```json
 {
-  "name": "Nome do usuário",
-  "email": "usuario@example.com",
-  "password": "senha",
-  "confirm_password": "senha",
-  "address": "Rua Exemplo",
-  "phone": "84999999999",
-  "city": "Mossoró",
-  "cpf": "00000000000",
-  "birthdate": "2000-01-01",
-  "number": "100",
-  "complement": "Apto 1",
-  "state": "Rio Grande do Norte",
-  "cep": "59600000",
-  "uf": "RN",
-  "gender": ""
+  "type": "RULES",
+  "model": null
 }
 ```
 
-Response de sucesso contém somente:
+Request de escolha MODEL:
 
 ```json
 {
-  "id": "uuid",
-  "email": "usuario@example.com",
-  "name": "Nome do usuário",
-  "createdAt": "2026-01-01T00:00:00.000Z"
+  "type": "MODEL",
+  "modelSlug": "modelo_exemplo"
 }
 ```
 
-### Dados do usuário
+Leitura MODEL inclui `model.slug`, `model.name` e `model.version`. Backend confirma associação e publicação antes da mudança. Indisponibilidade retorna erro sem alterar configuração/associações. Detalhes em [regras de triagem](../regras-negocio/triagens.md).
+
+## 3. Schema, submissão e recuperação
+
+| Método e rota | Semântica |
+|---|---|
+| `GET /api/v1/models/:slug/schema?diseaseId=:uuid` | Somente modelo associado e ativo para doença; schema público autorizado |
+| `POST /api/v1/models/:slug/predictions` | `Idempotency-Key` UUID obrigatória; executa/persiste ou reconcilia mesma intenção |
+| `GET /api/v1/models/:slug/submissions/:key` | Consulta própria somente leitura; não executa Django/schema |
+| `POST /diseases/triage/:id` | RULES; novo frontend sempre envia UUID em `Idempotency-Key` |
+| `GET /api/v1/rules/submissions/:key` | Consulta RULES própria por chave |
+
+Schemas públicos expõem identificação, features e classes/target necessários ao formulário. Não devem expor paths, tokens, casos de validação ou detalhes administrativos.
+
+Payloads, respostas, códigos e restrições de replay estão em [submissões e recuperação](submissoes.md). Essas consultas foram incorporadas nos planos E3; compatibilidade de deploy exige backend/migrations e consumidor correspondentes, não apenas frontend novo.
+
+## 4. Histórico e exclusão
 
 ```http
-GET /auth/me/:id
-Authorization: Bearer <jwt>
+GET /api/v1/triages?page=1&pageSize=20
+GET /api/v1/triages/:id
+DELETE /api/v1/triages/:id
 ```
 
-Retorna usuário identificado por `id`, sem senha.
-
-> O frontend possui função legada que chama `/auth/me` sem `id`. Endpoint implementado atualmente exige `:id`.
-
-## 1.2 Doenças e triagem padrão
-
-### Listar doenças
-
-```http
-GET /diseases
-```
-
-Resposta resumida:
-
-```json
-[
-  {
-    "id": "uuid",
-    "name": "Nome da doença"
-  }
-]
-```
-
-### Buscar doença principal
-
-```http
-GET /diseases/main
-```
-
-Retorna identificador da primeira doença encontrada. A seleção atual não explicita critério de prioridade.
-
-### Buscar doença
-
-```http
-GET /diseases/:id
-```
-
-Retorna doença com relações clínicas, incluindo sintomas, critérios e perguntas ativas.
-
-### Criar doença
-
-```http
-POST /diseases
-Authorization: Bearer <jwt>
-Content-Type: application/json
-```
-
-Payload base depende de `CreateDiseaseDto`.
-
-### Atualizar doença
-
-```http
-PATCH /diseases/:id
-Authorization: Bearer <jwt>
-Content-Type: application/json
-```
-
-Payload atual pode conter:
-
-- dados básicos da doença
-- `symptomsInDisease`
-- `aggravationCriteriasInDisease`
-- `questionsInDisease`
-- `results`
-- modo de triagem
-
-### Remover doença
-
-```http
-DELETE /diseases/:id
-Authorization: Bearer <jwt>
-```
-
-### Executar triagem padrão
-
-```http
-POST /diseases/triage/:id
-Authorization: Bearer <jwt>
-Content-Type: application/json
-```
-
-Request:
+Lista própria:
 
 ```json
 {
-  "userId": "uuid",
-  "answers": [
+  "items": [
     {
-      "questionId": "uuid",
-      "answer": true
-    },
-    {
-      "questionId": "uuid",
-      "answer": false
+      "id": "22222222-2222-4222-8222-222222222222",
+      "type": "MODEL",
+      "disease": {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "name": "Doença de exemplo"
+      },
+      "resultSummary": "Classe A",
+      "createdAt": "2026-01-01T12:00:00.000Z"
     }
   ],
-  "latitude": -5.188,
-  "longitude": -37.3444,
-  "accuracy": 20
+  "page": 1,
+  "pageSize": 20,
+  "total": 1
 }
 ```
 
-`latitude`, `longitude` e `accuracy` são opcionais. Sem coordenadas, backend tenta geocodificar endereço do usuário.
+Detalhe usa discriminador `RULES | MODEL`, `snapshotStatus=AVAILABLE | UNAVAILABLE` e conteúdo efetivamente persistido. MODEL contém identidade e snapshots de params/schema/predição/interpretação; RULES contém snapshot e respostas disponíveis. Não reconstruir informação antiga por configuração atual.
 
-Response:
+DELETE próprio retorna `204`; inexistente/invisível retorna `404 TRIAGE_NOT_FOUND`. Exclui conteúdo clínico/localização e contribuição futura; tombstone impede ressurreição. Não representa expurgo global instantâneo: [retenção](../seguranca/privacidade.md#retencao-e-exclusao).
 
-```json
-{
-  "diseaseId": "uuid",
-  "score": 4,
-  "result": {
-    "content": "Resultado interpretado",
-    "minPontuation": 0,
-    "maxPontuation": 5
-  }
-}
-```
+## 5. Administração de modelos
 
-Comportamento:
+Todas as rotas exigem ADMIN no gateway; Django autentica apenas o serviço. **Alvo E6** significa contrato planejado para conclusão, não endpoint/UI já demonstrados.
 
-- respostas verdadeiras somam `pontuation` da pergunta vinculada
-- resultado é encontrado em `Disease.results`
-- triagem é persistida em `RulesTriage`
-- respostas são persistidas em `Answer`
-
-### Histórico de triagens
-
-```http
-GET /diseases/triageHistory/:userId
-Authorization: Bearer <jwt>
-```
-
-Retorna coleção unificada de:
-
-- triagens por regra, com `type: "rules"`
-- triagens por modelo, com `type: "predictionModel"`
-
-Resultado é ordenado por data decrescente.
-
-## 1.3 Modelos via backend
-
-### Listar modelos
-
-```http
-GET /prediction/models
-```
-
-Backend consulta `GET <PREDICTION_API_URL>/modelos` e repassa lista.
-
-### Listar modelos associados a doença
-
-```http
-GET /prediction/diseases/:id
-```
-
-Backend combina:
-
-- modelos disponíveis no Django
-- vínculos persistidos em `DiseasePredictionModel`
-
-### Buscar detalhes de modelo
-
-```http
-GET /prediction/models/:slug
-```
-
-Backend consulta:
-
-```text
-GET <PREDICTION_API_URL>/modelos/:slug
-```
-
-### Associar modelo à doença
-
-```http
-POST /prediction/models/:slug/add-to-disease/:diseaseId
-Authorization: Bearer <jwt>
-```
-
-Sem body. Persiste vínculo por `diseaseId` + `predictionModelSlug`.
-
-### Remover associação
-
-```http
-DELETE /prediction/models/:slug/remove-from-disease/:diseaseId
-Authorization: Bearer <jwt>
-```
-
-### Executar e persistir predição
-
-```http
-POST /prediction/models/:slug/predict
-Authorization: Bearer <jwt>
-Content-Type: application/json
-```
-
-Request:
-
-```json
-{
-  "userId": "uuid",
-  "diseaseId": "uuid",
-  "params": {
-    "idade": 42,
-    "febre": 1
-  },
-  "latitude": -5.188,
-  "longitude": -37.3444,
-  "accuracy": 20
-}
-```
-
-Backend envia somente `params` ao Django:
-
-```http
-POST /modelos/:slug/predict/
-Content-Type: application/json
-```
-
-Depois persiste resposta em `PredictionModelTriage`.
-
-> Rotas de `prediction` estão marcadas com `@Public()` no controller atual, incluindo predição e associação de modelos. Isso precisa ser revisado antes de considerar contrato de segurança definitivo.
-
-## 1.4 Dashboard e geodados
-
-### Geodados agregados
-
-```http
-GET /dashboard/geodata?diseasesIds=uuid1,uuid2
-Authorization: Bearer <jwt>
-```
-
-Também aceita parâmetro repetido:
-
-```http
-GET /dashboard/geodata?diseasesIds=uuid1&diseasesIds=uuid2
-```
-
-Response conceitual:
-
-```json
-{
-  "diseases": {
-    "uuid1": [
-      [-5.188, -37.344, 0.8]
-    ]
-  },
-  "heatmapData": [
-    {
-      "latitude": -5.188,
-      "longitude": -37.344,
-      "intensity": 0.8
-    }
-  ],
-  "healthUnits": []
-}
-```
-
-O backend combina `RulesTriage` e `PredictionModelTriage`, limita dados aos últimos 30 dias no fluxo de dashboard e agrega pontos por grade.
-
-### Heatmap por doença
-
-```http
-GET /diseases/:id/heatmap
-```
-
-Parâmetros opcionais:
-
-- `startDate`: data ISO
-- `endDate`: data ISO
-- `maxAccuracy`: precisão máxima em metros
-- `limit`: limite de registros
-
-### Heatmap geral
-
-```http
-GET /diseases/heatmap
-```
-
-Aceita também `diseaseId` nos parâmetros.
-
-## 1.5 Entidades CRUD
-
-Os seguintes recursos seguem padrão NestJS semelhante:
-
-| Recurso | Base | Operações |
+| Método e rota | Semântica | Alcance |
 |---|---|---|
-| Perguntas | `/questions` | `GET`, `POST`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
-| Sintomas | `/symptoms` | `GET`, `POST`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
-| Critérios | `/criteria` | `GET`, `POST`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
-| Usuários | `/users` | `GET`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
-| Unidades de saúde | `/health-units` | `GET`, `POST`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| `GET /api/v1/admin/models` | Catálogo administrativo; alvo inclui famílias/versões | Leitura publicada existe; ampliar ciclo E6 |
+| `GET /api/v1/admin/models/:slug` | Família e versões, sem internals | Alvo E6 |
+| `POST /api/v1/admin/models/uploads` | Multipart `slug`, `version`, `artifact`, `metadata`; `202 QUARANTINED` | Alvo E6 |
+| `GET /api/v1/admin/model-publications/:id` | Estado, checks e relatório normalizado | Alvo E6 |
+| `POST /api/v1/admin/models/:slug/versions/:version/publish` | Publicar DRAFT validado; substituir ativa atomicamente | Alvo E6 |
+| `POST /api/v1/admin/models/:slug/versions/:version/deactivate` | Impedir novas inferências sem invalidar doença | Alvo E6 |
+| `POST /api/v1/admin/models/:slug/versions/:version/rollback` | Restaurar DEACTIVATED íntegra/validada | Alvo E6 |
+| `GET /api/v1/admin/diseases/:id/models` | Referências, incluindo indisponíveis/inativas | Associação V1 |
+| `PUT /api/v1/admin/diseases/:id/models/:slug` | Associação idempotente de família publicada e schema coerente | Associação V1 |
+| `DELETE /api/v1/admin/diseases/:id/models/:slug` | Remover associação não ativa | Associação V1 |
 
-Regras de autenticação devem ser confirmadas por rota no código antes de uso em documentação pública detalhada.
+PUT de associação responde `200` com `diseaseId`, `slug`, `associated=true`; DELETE `204`. Associação ativa conflita; sem associação responde `404 MODEL_ASSOCIATION_NOT_FOUND`. GET preserva referências mesmo sem Django disponível, com `diseaseId`, `activeTriageType`, `activeModelSlug`, `items`.
 
----
+Upload não publica; autoria não pode vir de campo livre do navegador. [Ciclo](../repositorios/medis-modelos/ciclo-de-vida.md) e [P05](../decisoes/pendencias.md#p05-autoria-admin-e-consistencia-entre-servicos) detalham estados e coordenação necessária.
 
-# 2. Frontend -> `medis-modelos`
+## 6. API interna Django
 
-Base local:
-
-```text
-http://localhost:8000/modelos
-```
-
-## 2.1 Listar modelos
-
-```http
-GET /modelos/
-```
-
-Resposta baseada em `summary()` de cada modelo:
-
-```json
-[
-  {
-    "slug": "covid_predicao_mortalidade",
-    "name": "Modelo de mortalidade",
-    "description": "Descrição do modelo"
-  }
-]
-```
-
-Os campos exatos dependem do `metadata.json` de cada modelo. Versões antigas podem usar `nome` e `descricao`.
-
-## 2.2 Detalhes do modelo
+Backend usa origem privada configurada em `MODEL_SERVICE_URL`:
 
 ```http
-GET /modelos/:slug/
+Authorization: Bearer <MODEL_SERVICE_TOKEN>
+X-Request-ID: <uuid-de-correlacao>
 ```
 
-Retorna metadata completo do modelo. Formato atual esperado:
+| Método e rota | Semântica |
+|---|---|
+| `GET /internal/v1/models` | Versões publicadas, identidade, hash e tipo de tarefa |
+| `GET /internal/v1/models/:slug/schema` | Metadata validada/normalizada e identidade da versão |
+| `POST /internal/v1/models/:slug/predict` | Params mínimos e inferência/replay |
+| `GET /internal/v1/model-publications?slug=:slug&status=:status&limit=50&offset=0` | Listagem paginada: `items`, `total`, `limit`, `offset`, `nextOffset` |
+| `POST /internal/v1/model-publications` | Multipart com pacote; `202` após quarentena |
+| `GET /internal/v1/model-publications/:id` | Estado/checks e relatório técnico |
+| `POST /internal/v1/models/:slug/versions/:version/publish` | Publicação técnica |
+| `POST /internal/v1/models/:slug/versions/:version/deactivate` | Desativação técnica |
+| `POST /internal/v1/models/:slug/versions/:version/rollback` | Restauração transacional |
+| `GET /health` | Liveness, sem dados sensíveis |
+| `GET /ready` | Registry/storage/runtime e pacotes publicados prontos |
+
+Inferência também recebe `X-Inference-Request-ID`, UUID privado gerado/persistido pelo backend. Não aceitar valor escolhido pelo browser. Corpo interno:
 
 ```json
 {
-  "model": {
-    "slug": "modelo_exemplo",
-    "name": "Modelo exemplo",
-    "version": "1.0.0",
-    "description": "Descrição",
-    "algorithm": "RandomForest",
-    "prediction_type": "risco"
-  },
-  "features": [
-    {
-      "name": "idade",
-      "label": "Idade",
-      "field_type": "number",
-      "type": "int",
-      "required": true,
-      "order": 1,
-      "validation": {
-        "min": 0,
-        "max": 120
-      }
-    }
-  ],
-  "output": {
-    "thresholds": {
-      "low": 0.3,
-      "high": 0.6
-    },
-    "positive_class_index": 1
-  }
-}
-```
-
-## 2.3 Schema para formulário dinâmico
-
-```http
-GET /modelos/schema/:slug/
-```
-
-Retorna detalhes do modelo. Frontend usa principalmente:
-
-- `features`
-- `field_type`
-- `required`
-- `order`
-- `options`
-- `validation`
-- `output.thresholds`
-- dados de identificação em `model`
-
-O frontend converte resposta da API para formato interno antes de renderizar `DynamicPredictionForm`.
-
-## 2.4 Executar predição
-
-```http
-POST /modelos/:slug/predict/
-Content-Type: application/json
-```
-
-Request:
-
-```json
-{
-  "idade": 42,
-  "febre": 1
-}
-```
-
-Response típica:
-
-```json
-{
-  "model": {
-    "slug": "modelo_exemplo",
-    "name": "Modelo exemplo"
-  },
-  "request": {
-    "idade": 42,
-    "febre": 1
-  },
-  "message": "Risco moderado: probabilidade estimada de 45.2%.",
-  "probability": 45.2
-}
-```
-
-Comportamento do serviço:
-
-- valida features obrigatórias contra metadata
-- carrega modelo pickle, usando cache após primeira carga
-- chama `predict_proba`
-- usa `output.positive_class_index` para selecionar classe positiva
-- calcula interpretação a partir de `output.thresholds` e `output.messages`
-
-Erro de parâmetros ausentes:
-
-```json
-{
-  "error": "Missing required parameters: idade",
-  "missing": ["idade"],
-  "expected_features": ["idade", "febre"]
-}
-```
-
-## 2.5 Importar modelo
-
-```http
-POST /modelos/import/
-Content-Type: multipart/form-data
-```
-
-Campos:
-
-- `slug`: obrigatório
-- `model_file`: arquivo `.pkl` ou `.pk1`, obrigatório
-- `metadata_file`: JSON opcional
-
-Limites e validações atuais:
-
-- slug em snake_case
-- arquivo não pode estar vazio
-- tamanho máximo: 200 MB
-- modelo precisa ser carregável e compatível
-- metadata pode ser enviada ou gerada automaticamente
-
-Response de sucesso:
-
-```json
-{
-  "message": "Model imported successfully.",
-  "model": {
-    "slug": "modelo_exemplo"
-  }
-}
-```
-
-## 2.6 Atualizar modelo
-
-```http
-POST /modelos/:slug/update/
-Content-Type: multipart/form-data
-```
-
-Campos opcionais, mas pelo menos um deve ser fornecido:
-
-- `model_file`
-- `metadata_file`
-
-Após atualização, módulo é recarregado e registry é reconstruído.
-
-## 2.7 Remover modelo
-
-```http
-DELETE /modelos/:slug/delete/
-```
-
-Remove diretório do modelo, exclui módulo do registry e atualiza listagem em memória.
-
----
-
-# 3. Backend -> `medis-modelos`
-
-URL configurada por:
-
-```env
-PREDICTION_API_URL=http://localhost:8000
-```
-
-Chamadas atuais do `PredictionService`:
-
-| Operação backend | Método | URL Django |
-|---|---:|---|
-| listar modelos | `GET` | `/modelos` |
-| detalhes | `GET` | `/modelos/:slug` |
-| predição | `POST` | `/modelos/:slug/predict/` |
-
-## Contrato de predição do backend
-
-O backend recebe envelope de negócio próprio:
-
-```json
-{
-  "userId": "uuid",
-  "diseaseId": "uuid",
   "params": {
-    "feature": 1
-  },
-  "latitude": -5.188,
-  "longitude": -37.3444,
-  "accuracy": 20
-}
-```
-
-Mas envia ao Django somente:
-
-```json
-{
-  "feature": 1
-}
-```
-
-Isso separa:
-
-- contexto de persistência, pertencente ao backend
-- parâmetros algorítmicos, pertencentes ao modelo
-
-## Resposta consumida pelo backend
-
-Backend espera resposta compatível com `PredictionResponse`, principalmente:
-
-- `model`
-- `message`
-- payload da predição
-
-O objeto completo é armazenado como JSON em `PredictionModelTriage.predictionModel`; `message` é copiada para `PredictionModelTriage.result`.
-
----
-
-# 4. Contrato de modelo e metadados
-
-## Arquivos por modelo
-
-Cada modelo é descoberto em subdiretório de `modelos/` e deve conter, no mínimo:
-
-```text
-modelo_slug/
-  __init__.py
-  metadata.json
-  modelo.pkl ou modelo.pk1
-```
-
-## Interface pública do módulo
-
-Módulo carregado deve expor:
-
-```python
-summary()
-details()
-predict(params)
-```
-
-Modelos gerados pelo sistema delegam essas funções para `MLModel`.
-
-## Features
-
-Cada feature deve permitir ao frontend descobrir:
-
-- nome técnico
-- label
-- tipo de campo
-- obrigatoriedade
-- ordem
-- opções, quando aplicável
-- validações
-
-## Saída
-
-A seção `output` deve documentar pelo menos:
-
-- limiares de interpretação
-- mensagens por nível
-- `positive_class_index`
-
-Exemplo:
-
-```json
-{
-  "output": {
-    "thresholds": {
-      "low": 0.3,
-      "high": 0.6
-    },
-    "messages": {
-      "low": "Risco baixo: {probability}%",
-      "moderate": "Risco moderado: {probability}%",
-      "high": "Risco alto: {probability}%"
-    },
-    "positive_class_index": 1
+    "indicador": 0
   }
 }
 ```
 
-> `positive_class_index` não é detalhe cosmético. Índice incorreto pode inverter interpretação de probabilidade e resultado clínico.
+Não contém doença, usuário ou localização. Resposta interna contém `requestId` de inferência, `model` com slug/versão/hash/taskType, `prediction` com classes/probabilidades e `interpretation` técnica sem faixa/mensagem clínica. Backend confere identidade e projeta resposta pública, não repassa conteúdo arbitrário.
 
----
+Timeout interno de referência é 10s; implementação do cliente usa constante, não variável de timeout documentada como disponível. Sem retry automático/fallback. Alterar prazo exige coordenação do orçamento supervisor/gateway.
 
-# 5. Tratamento de erros
+## 7. Erros
 
-## Backend
-
-Erros NestJS podem incluir:
-
-- `400` — payload inválido ou regra de validação
-- `401` — não autenticado ou credencial inválida
-- `404` — entidade/modelo não encontrado
-- `409` — conflito de unicidade ou recurso existente
-- `500` — falha interna ou integração
-
-## Serviço de modelos
-
-Erros observados no código incluem:
+Formato das integrações V1:
 
 ```json
 {
-  "error": "Model not found."
+  "requestId": "44444444-4444-4444-8444-444444444444",
+  "statusCode": 422,
+  "code": "INVALID_MODEL_PARAMS",
+  "message": "Parâmetros incompatíveis com o modelo."
 }
 ```
 
-```json
-{
-  "error": "Invalid metadata_file JSON."
-}
-```
+`requestId` e `details` dependem da operação; erros de CRUD/sessão legados podem usar envelope nativo NestJS. Cliente valida status e código esperado; não supor que toda resposta seja V1 ou que qualquer `404` comprove suporte à recuperação.
 
-```json
-{
-  "error": "Missing required parameters: feature_name",
-  "missing": ["feature_name"],
-  "expected_features": ["feature_name"]
-}
-```
+| HTTP | Códigos/contexto |
+|---|---|
+| 400 | `INVALID_REQUEST`: formato/chave inválidos |
+| 401 / 403 | Sessão ausente/inválida ou permissão insuficiente no gateway |
+| 404 | `DISEASE_NOT_FOUND`, `MODEL_NOT_FOUND`, `TRIAGE_NOT_FOUND`, `SUBMISSION_NOT_FOUND`, conforme operação/visibilidade |
+| 409 | Configuração/associação ativa inválida, `MODEL_NOT_PUBLISHED`, `IDEMPOTENCY_KEY_REUSED`, `SUBMISSION_IN_PROGRESS`, `SUBMISSION_INDETERMINATE` |
+| 410 | `SUBMISSION_DELETED` na consulta de chave excluída |
+| 422 | `INVALID_MODEL_PARAMS`, `INVALID_METADATA`, `ARTIFACT_INCOMPATIBLE` |
+| 429 | Limite excedido; `Retry-After` orienta espera, não retry automático |
+| 503 | `MODEL_SERVICE_UNAVAILABLE` ou `MODEL_NOT_READY`; sem resultado parcial/internals |
 
-Importação também pode retornar `warnings` quando compatibilidade é válida, mas há ressalvas.
+Autenticação interna `401/403` é mapeada pelo backend para `503`, auditada sem segredos e não expira sessão do usuário. CORS do gateway deve expor `Retry-After`/`X-Request-ID` quando usados pela UI.
 
-## Regra para clientes
+## 8. Domínio e geodados
 
-Clientes devem:
+CRUD de perguntas, sintomas, critérios, usuários e unidades usa bases `/questions`, `/symptoms`, `/criteria`, `/users`, `/health-units`. Escrita administrativa exige ADMIN; acesso self-service não deve ser implementado reaproveitando livremente CRUD de usuário. DTOs definem campos, não payload arbitrário.
 
-- verificar status HTTP
-- não assumir que toda resposta contém `message`
-- exibir `error` quando presente
-- tratar respostas de modelo como contrato versionável
+Rotas de referência geo: `GET /dashboard/geodata?diseasesIds=...`, `GET /diseases/:id/heatmap`, `GET /diseases/heatmap`. Não publicar payload geo antigo como contrato final de privacidade: campos/granularidade/supressão e permissões precisam de fechamento E5 em [geodados](../regras-negocio/geodados.md).
 
----
+## 9. Compatibilidade
 
-# 6. Divergências e riscos contratuais conhecidos
+Rotas `/prediction/*`, `/modelos/*` e histórico legado não são contrato recomendado para consumidores novos. Não remover alias sem inventariar consumidores e migração segura; também não usá-los como fallback em falha V1.
 
-## 6.1 Rota legada `/models`
-
-Existe hook frontend que consulta:
-
-```text
-GET http://localhost:8000/models/:slug/
-```
-
-Mas rotas Django atuais estão sob:
-
-```text
-GET http://localhost:8000/modelos/:slug/
-```
-
-Esse hook parece legado ou incompatível e deve ser corrigido/removido após confirmação de uso.
-
-## 6.2 Nomes de campos antigos e novos
-
-README antigo usa campos como:
-
-- `nome`
-- `descricao`
-
-Implementação mais recente usa:
-
-- `name`
-- `description`
-- `model_info`
-- `features`
-- `output`
-
-É necessário escolher formato canônico e, se necessário, documentar versão de compatibilidade.
-
-## 6.3 Autorização de endpoints
-
-O controller de predição marca como públicas operações que alteram estado:
-
-- associação de modelo a doença
-- remoção de associação
-- predição persistida pelo backend
-
-Isso deve ser revisado antes de expor ambiente além do desenvolvimento.
-
-## 6.4 Contrato duplicado de predição
-
-Predição dinâmica passa pelo Django duas vezes:
-
-1. frontend para exibição
-2. backend para persistência
-
-Isso pode produzir divergência se modelo ou metadata mudar entre chamadas.
-
----
-
-# 7. Próxima evolução do contrato
-
-Recomendações:
-
-1. definir formato canônico de metadata
-2. versionar contrato do serviço de modelos
-3. corrigir ou remover rota frontend `/models`
-4. proteger endpoints administrativos
-5. centralizar predição no backend, se essa for decisão arquitetural
-6. adicionar testes de contrato
-7. documentar schemas OpenAPI ou JSON Schema
-8. padronizar payloads de erro
+RULES sem chave mantém compatibilidade, **sem garantia idempotente**. Novo frontend sempre envia chave. Remover/renomear campo obrigatório ou mudar semântica exige revisão coordenada; `schemaVersion` desconhecida é rejeitada.

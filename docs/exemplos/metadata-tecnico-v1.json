@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "1.0",
+  "publicationStatus": "DRAFT",
+  "runtimeValidated": false,
+  "artifactHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "model": {
+    "slug": "modelo_exemplo",
+    "version": "0.1.0-doc.1",
+    "name": "Modelo técnico sintético",
+    "description": "Exemplo documental sem artefato associado ou finalidade clínica.",
+    "algorithm": "Classifier de demonstração",
+    "library": "scikit-learn",
+    "libraryVersion": "1.5.2",
+    "artifactFormat": "pickle",
+    "taskType": "BINARY_CLASSIFICATION",
+    "intendedUse": "Demonstrar estrutura de metadata em testes sintéticos, nunca atendimento.",
+    "limitations": [
+      "Não acompanha artefato e não pode ser publicado como modelo funcional.",
+      "Não possui avaliação clínica nem métricas demonstradas."
+    ]
+  },
+  "training": {
+    "datasetName": "Exemplo sintético documental",
+    "datasetProvenance": "Nenhum dado de pessoa; exemplo de estrutura, sem treino executado.",
+    "targetDefinition": "Classe A de um problema binário sintético, sem significado clínico.",
+    "metrics": {}
+  },
+  "preprocessing": {
+    "bundledInArtifact": true,
+    "description": "Requisito ilustrado: eventual artefato deve incluir transformações necessárias; nenhum é fornecido."
+  },
+  "features": [
+    {
+      "name": "indicador",
+      "label": "Indicador sintético",
+      "description": "Valor binário criado somente para demonstrar o contrato.",
+      "dataType": "integer",
+      "fieldType": "radio",
+      "sourceType": "QUESTION",
+      "required": true,
+      "order": 1,
+      "options": [
+        { "label": "Ausente", "value": 0 },
+        { "label": "Presente", "value": 1 }
+      ]
+    }
+  ],
+  "output": {
+    "classes": [
+      { "value": 0, "code": "CLASSE_A", "label": "Classe A" },
+      { "value": 1, "code": "CLASSE_B", "label": "Classe B" }
+    ],
+    "targetClass": { "value": 0 },
+    "riskBands": []
+  },
+  "review": {
+    "status": "PENDING_CLINICAL_REVIEW"
+  },
+  "validationCases": [
+    { "name": "entrada_sintetica_zero", "params": { "indicador": 0 } },
+    { "name": "entrada_sintetica_um", "params": { "indicador": 1 } }
+  ]
+}

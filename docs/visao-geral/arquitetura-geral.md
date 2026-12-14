@@ -1,394 +1,96 @@
-# Arquitetura Geral
+# Arquitetura geral
 
-## Objetivo
+**Natureza:** arquitetura-alvo. **Decisão:** [ADR-0002](../decisoes/adr-0002-integracao-modelos.md). **Origem:** [fontes](../referencia/fontes-e-escopo.md).
 
-Descrever arquitetura macro do ecossistema MeDiS de forma estável, suficiente para manutenção futura, onboarding técnico e evolução dos três repositórios principais.
-
-## Visão estrutural
-
-Ecossistema MeDiS é composto por quatro blocos principais:
-
-1. **`medis-front`** — aplicação web em Next.js
-2. **`medis-back`** — API principal em NestJS
-3. **`medis-modelos`** — serviço Django para catálogo e execução de modelos de predição
-4. **PostgreSQL** — base transacional principal do sistema
-
-## Diagrama lógico
+## Topologia e confiança
 
 ```text
-[ Usuário ]
-    |
-    v
-[ medis-front | Next.js ]
-    |                  \
-    | HTTP              \ HTTP
-    v                    v
-[ medis-back | NestJS ]  [ medis-modelos | Django + ML ]
-    |
-    | Prisma
-    v
-[ PostgreSQL ]
+Navegador / medis-front
+        │ HTTPS; cookie de sessão HttpOnly
+        ▼
+medis-back ───────────────────────► PostgreSQL
+        │                           usuários, domínio, submissões,
+        │ rede privada;             triagens, snapshots e histórico
+        │ token de serviço
+        ▼
+medis-modelos ────────────────────► registry persistente + storage privado
+        │                           versões, relatórios, cache de respostas
+        │ socket Unix privado
+        ▼
+supervisor ──────────────────────► sandbox por operação
+                                    pacote somente leitura; sem rede/segredos
 ```
 
-## Leitura do diagrama
+O desenho é lógico: Next.js entrega a aplicação, e o navegador chama o backend. Não exige que todo HTTP passe por um servidor Next.js intermediário.
 
-- usuário interage apenas com frontend
-- frontend consome backend para domínio transacional
-- frontend também consome serviço de modelos para metadados dinâmicos e predição
-- backend persiste dados clínicos, administrativos e históricos no PostgreSQL
-- backend integra com `medis-modelos` para associação de modelos e persistência de triagens preditivas
+Somente NestJS fornece APIs de negócio ao navegador. Django não oferece CORS de navegador, não recebe cookie/JWT do usuário e não decide autorização USER/ADMIN. Segredos de sessão e de serviço são distintos.
 
-## Papel de cada componente
+## Responsabilidades
 
-### `medis-front`
+### Frontend
 
-Camada de experiência do usuário.
+- Renderizar conteúdo público e áreas autenticadas/ADMIN.
+- Consultar sessão pelo backend e enviar cookie com credenciais.
+- Renderizar formulário a partir do schema autorizado, preservando `0` e `false`.
+- Enviar intenção com chave de idempotência e exibir somente resultado persistido.
+- Representar carregamento, erro, ausência de dados e resultado incerto sem sucesso falso.
+- Isolar cache/estado entre identidades; descartar respostas tardias após troca de sessão/escopo.
 
-Responsabilidades atuais confirmadas no código:
+Validação de UX e guarda de rota não substituem autorização ou validação no servidor. JWT não é persistido em `localStorage` nem lido pelo JavaScript da aplicação.
 
-- autenticação e manutenção de sessão no cliente
-- navegação por rotas públicas, de paciente e administrativas
-- consumo da API NestJS via `BASE_URL`
-- consumo direto do serviço Django via `ML_API_URL`
-- renderização dinâmica de formulários de predição a partir do schema do modelo
-- submissão de triagem padrão
-- submissão de predição e posterior gravação no histórico
-- visualização de dashboard geográfico
+### Backend
 
-Características relevantes:
+- Autenticar, aplicar RBAC/ownership e obter dono exclusivamente da sessão.
+- Validar doença, associação, configuração ativa, entradas e resposta interna.
+- Executar RULES e persistir triagem/respostas/snapshot atomicamente.
+- Reservar intenção MODEL, chamar serviço privado e persistir resultado/snapshots antes de responder sucesso.
+- Consultar resultados confirmados sem nova inferência, administrar associações e fornecer gateway ADMIN de artefatos.
+- Agregar geodados permitidos e aplicar privacidade, auditoria e projeções mínimas.
 
-- usa **Next.js Pages Router**
-- token JWT salvo em `localStorage`
-- `Authorization: Bearer <token>` injetado por interceptor Axios
-- proteção administrativa também existe no cliente por leitura do papel do usuário salvo localmente
-- URLs de integração hoje estão fixas em código (`http://localhost:3030` e `http://localhost:8000`)
+Geocodificação externa, quando autorizada, pertence ao backend. Endereço/localização não integra chamada ao modelo. Falha de geocodificação não autoriza inventar coordenadas.
 
-### `medis-back`
+### Serviço de modelos e runtime
 
-Núcleo transacional do sistema.
+Django mantém catálogo publicado, schema, registry, staging e cache técnico. Worker de publicação processa validações assíncronas. Supervisor separado resolve pacote imutável e inicia sandbox para validação ou inferência.
 
-Responsabilidades atuais confirmadas no código:
+Django **não carrega pickle**, inclusive após validar um upload. Dependências pertencem à imagem controlada; cliente/upload não escolhe comando, caminho, imagem ou instalação de pacotes.
 
-- autenticação de usuários
-- emissão de JWT
-- proteção global de rotas via `AuthGuard`, com exceções marcadas por `@Public()`
-- CRUD e relacionamento de entidades de domínio:
-  - usuários
-  - doenças
-  - perguntas
-  - sintomas
-  - critérios de agravamento
-  - unidades de saúde
-- execução da triagem baseada em regras/pontuação
-- gravação de histórico de triagens por regra e por modelo
-- associação entre doenças e modelos de predição
-- agregação de dados para heatmap e dashboard
-- geocodificação de endereços para enriquecer triagens com latitude/longitude
+Saída da sandbox é não confiável: deve ter schema, identidade, digest, classes e probabilidades conferidos. Isolamento limita impacto de execução; não comprova qualidade do modelo.
 
-Características relevantes:
+## Propriedade dos dados
 
-- expõe API HTTP na porta `3030`
-- habilita CORS para `localhost:3000` e `localhost:3030`
-- usa `PrismaService` para persistência em PostgreSQL
-- usa `HttpModule` para chamadas ao serviço de modelos e a serviços externos de geocodificação
+| Local | Dados/responsabilidade |
+|---|---|
+| PostgreSQL do backend | Usuários, doenças, regras, associações, configuração ativa, intenções, triagens, snapshots e auditoria mínima |
+| Banco do serviço de modelos | Publicações, estados, relatórios, eventos técnicos e cache de resposta para reconciliação |
+| Storage privado | Artefato e metadata imutáveis, fora de diretório servido publicamente |
+| Navegador | Estado transitório, cache isolado e marcador mínimo de recuperação; não credencial legível nem payload clínico persistido para retry |
 
-### `medis-modelos`
+Checkout Django usa SQLite; isso não define o motor definitivo de produção e não implica compartilhamento direto do PostgreSQL clínico. Durabilidade e backup coordenado são requisitos; escolha operacional consta em [pendências](../decisoes/pendencias.md).
 
-Serviço especializado em modelos de aprendizado de máquina.
+## Invariantes do produto
 
-Responsabilidades atuais confirmadas no código:
+1. Cada doença tem exatamente uma configuração ativa: `RULES` ou família `MODEL` associada e publicada.
+2. Indisponibilidade técnica não muda modo, associações ou versão por conta própria.
+3. Mesma intenção/chave e payload não criam triagem duplicada; tentativas de execução sob falha não equivalem a garantia universal de execução física única.
+4. Resultado exibido é o persistido. Não há predição direta paralela para feedback.
+5. Histórico usa snapshot, inclusive após edição de regras, troca de versão ou desativação.
+6. Versões usadas não são sobrescritas/apagadas para atualizar modelo.
+7. `PUBLISHED` é disponibilidade técnica, não aprovação clínica.
+8. PII identificadora, localização e identidade de usuário não são repassadas ao Django; features mínimas continuam sendo dados sensíveis no contexto de saúde.
+9. Dados do MeDiS não são usados para treinamento/recalibração.
 
-- descoberta automática de modelos por diretório
-- leitura e exposição de `metadata.json`
-- introspecção e validação de arquivos `.pkl`/`.pk1`
-- geração automática de metadados quando ausentes
-- importação, atualização e remoção de modelos
-- execução de predição por slug
-- exposição de schema dinâmico para montagem de formulário
+## Falhas e garantias
 
-Características relevantes:
+- Timeout interno retorna falha técnica sanitizada; backend não repete inferência automaticamente.
+- Perda da resposta pode ocorrer depois do commit. Consulta/reconciliação preserva chave e não assume que erro significou ausência de triagem.
+- Consulta de submissão/histórico independe de schema ativo e não executa modelo.
+- Exclusão remove conteúdo clínico do histórico; cache, tombstones, auditoria e backups têm políticas próprias ainda a fechar. Não prometer anonimização ou eliminação global imediata.
+- Snapshot preserva interpretação histórica; reprodução bit a bit exige também artefato, runtime, dependências e determinismo verificáveis.
 
-- expõe rotas sob `/modelos/`
-- carrega módulos dinamicamente a partir de subdiretórios em `modelos/`
-- mantém registro em memória dos modelos carregados
-- usa artefatos de modelo e metadados como fonte de verdade da interface dinâmica
-- depende de metadados corretos para interpretação de saída, incluindo `positive_class_index`
+## Leituras complementares
 
-### PostgreSQL
-
-Base transacional principal do ecossistema.
-
-Responsabilidades atuais confirmadas no schema Prisma:
-
-- persistência de usuários
-- persistência de doenças e entidades relacionadas
-- persistência de triagens por regra (`RulesTriage`)
-- persistência de triagens por modelo (`PredictionModelTriage`)
-- persistência de respostas da triagem padrão
-- persistência de associação entre doença e modelo (`DiseasePredictionModel`)
-- persistência de unidades de saúde e surtos
-
-## Módulos de domínio mais importantes
-
-### Domínio clínico
-
-Centro do sistema em torno de `Disease`.
-
-Cada doença pode se relacionar com:
-- sintomas
-- critérios de agravamento
-- perguntas de triagem
-- resultados por faixa de pontuação
-- modelos de predição associados
-- modo ativo de triagem
-
-### Domínio de triagem
-
-Sistema mantém dois tipos principais de triagem:
-
-#### 1. Triagem por regras
-
-Executada no backend.
-
-Fluxo atual:
-- frontend envia respostas ao backend
-- backend busca perguntas da doença
-- backend soma pontuações das respostas verdadeiras
-- backend seleciona faixa de resultado
-- backend persiste triagem e respostas no banco
-- backend adiciona coordenadas quando disponíveis ou geocodifica endereço do usuário
-
-#### 2. Triagem por modelo de predição
-
-Executada em duas etapas separadas.
-
-Fluxo atual confirmado no frontend:
-- frontend busca schema do modelo no serviço Django
-- frontend monta formulário dinâmico
-- frontend envia parâmetros ao Django para obter predição
-- frontend envia dados também ao backend para persistir histórico da triagem preditiva
-- backend chama novamente o Django para obter resposta oficial e persisti-la no banco
-- backend enriquece registro com geolocalização explícita ou geocodificada
-
-Observação importante:
-
-> Arquitetura atual divide predição dinâmica entre frontend e backend. Frontend usa `medis-modelos` para experiência imediata; backend usa `medis-modelos` para gravação oficial no histórico.
-
-## Padrão de comunicação entre serviços
-
-### Frontend -> Backend
-
-Usado para:
-- login e registro
-- perfil de usuário
-- doenças e triagens por regra
-- histórico de triagens
-- dashboard geográfico
-- administração de sintomas, perguntas, critérios, doenças e unidades
-- associação de modelos a doenças
-- persistência de triagens por modelo
-
-### Frontend -> Serviço de modelos
-
-Usado para:
-- listar modelos
-- obter detalhes de modelo
-- obter schema dinâmico
-- importar, atualizar e remover modelos
-- executar predição para feedback imediato na interface
-
-### Backend -> Serviço de modelos
-
-Usado para:
-- listar modelos disponíveis
-- obter detalhes de modelo
-- filtrar modelos vinculados a uma doença
-- executar predição para persistência de histórico
-
-### Backend -> serviços externos
-
-Usado para:
-- geocodificação via Nominatim/OpenStreetMap
-- fallback para coordenadas conhecidas em caso de falha
-
-## Decisões arquiteturais implícitas no código
-
-### Backend como núcleo transacional
-
-Mesmo quando frontend conversa diretamente com `medis-modelos`, backend continua sendo fonte de verdade para:
-- autenticação
-- regras de negócio
-- histórico persistido
-- agregações analíticas
-- relacionamento entre entidades clínicas
-
-### Serviço de modelos como contexto especializado
-
-`medis-modelos` não mantém base transacional clínica. Papel dele é:
-- gerenciar catálogo de modelos
-- expor metadados
-- encapsular execução de predição
-- validar compatibilidade técnica dos artefatos
-
-### Frontend como orquestrador de experiência
-
-Frontend concentra adaptação visual dos fluxos:
-- triagem padrão com perguntas fixas
-- triagem dinâmica baseada em schema
-- área administrativa
-- dashboard com mapas e heatmaps
-
-## Dados e persistência
-
-### Dados persistidos no backend
-
-- usuários
-- doenças
-- perguntas e pontuações
-- respostas
-- critérios e sintomas
-- unidades de saúde
-- surtos
-- histórico de triagens
-- vínculo entre doença e modelo
-
-### Dados mantidos no serviço de modelos
-
-- artefatos `.pkl`/`.pk1`
-- `metadata.json`
-- módulos Python gerados/carregados dinamicamente
-- registro em memória dos modelos ativos
-
-### Dados mantidos no cliente
-
-- JWT e dados de usuário em `localStorage`
-- estado temporário de formulários dinâmicos
-- cache de queries no React Query
-
-## Fluxos arquiteturais prioritários
-
-### Autenticação
-
-```text
-Usuário -> Frontend -> Backend -> PostgreSQL
-```
-
-- backend valida credenciais
-- backend emite JWT
-- frontend armazena token e dados do usuário localmente
-- requisições seguintes enviam bearer token
-
-### Triagem padrão
-
-```text
-Usuário -> Frontend -> Backend -> PostgreSQL
-```
-
-- frontend busca doença e perguntas
-- usuário responde formulário
-- backend calcula escore e resultado
-- backend salva triagem, respostas e geodados
-
-### Triagem por modelo
-
-```text
-Usuário -> Frontend -> medis-modelos
-                   \-> Backend -> medis-modelos -> PostgreSQL
-```
-
-- frontend usa schema do modelo para montar formulário
-- frontend obtém resultado de predição para exibição
-- backend executa chamada de predição para persistência oficial
-- backend salva resultado e coordenadas
-
-### Dashboard geográfico
-
-```text
-Frontend -> Backend -> PostgreSQL
-```
-
-- backend combina triagens por regra e por modelo
-- backend agrega pontos geográficos por doença
-- backend retorna heatmap e unidades de saúde
-
-## Aspectos transversais
-
-### Segurança
-
-Estado atual:
-- JWT emitido pelo backend
-- proteção global de rotas no backend
-- algumas rotas públicas explicitamente marcadas
-- verificação administrativa também existe no frontend
-- sessão ainda depende de armazenamento no cliente
-
-### Geolocalização
-
-Estado atual:
-- triagens podem receber latitude/longitude do cliente
-- se cliente não enviar coordenadas, backend tenta geocodificar endereço do usuário
-- serviço de geocodificação usa cache, rate limit e fallback por cidade/capital
-- dados geográficos alimentam heatmaps e dashboard
-
-### Dinamismo de modelos
-
-Estado atual:
-- schema do formulário vem do modelo
-- interface pode se adaptar sem mudança estrutural no frontend
-- validade funcional depende de metadados consistentes
-- `positive_class_index` é crítico para interpretação correta da probabilidade
-
-## Pontos de atenção atuais
-
-### 1. Integração direta do frontend com `medis-modelos`
-
-Vantagem:
-- feedback rápido para formulário dinâmico
-
-Trade-off:
-- contrato distribuído entre frontend e Django
-- parte da lógica de integração escapa do backend
-
-### 2. Configuração acoplada ao ambiente local
-
-Estado atual:
-- URLs de backend e modelos fixas no frontend
-- reduz portabilidade entre ambientes
-
-### 3. Autorização parcialmente espelhada no cliente
-
-Estado atual:
-- proteção administrativa visual existe no frontend
-- backend ainda deve permanecer fonte final de autorização
-
-### 4. Dependência forte de metadados dos modelos
-
-Estado atual:
-- erro em `metadata.json` compromete formulário, validação e interpretação
-- geração automática ajuda, mas não substitui revisão semântica
-
-### 5. Dupla chamada de predição no fluxo dinâmico
-
-Estado atual:
-- frontend chama Django para mostrar resultado
-- backend chama Django de novo para persistir histórico
-- arquitetura futura pode optar por centralização maior no backend
-
-## Princípios para evolução futura
-
-- manter backend como fonte de verdade transacional
-- explicitar contratos HTTP entre serviços
-- reduzir acoplamento de configuração por ambiente
-- tratar metadados de modelo como contrato versionado
-- documentar decisões arquiteturais via ADR
-- separar claramente fluxo de exibição imediata e fluxo de persistência oficial
-
-## Relação com restante da documentação
-
-Esta página responde **como ecossistema é organizado**.
-
-Próximas páginas complementares:
-- `visao-geral/componentes.md` — resumo de responsabilidades por sistema
-- `visao-geral/fluxos-principais.md` — fluxos funcionais em maior detalhe
-- `referencia/contratos.md` — endpoints, payloads e respostas
-- `repositorios/*` — implementação e estrutura de cada código-base
+- [Componentes](componentes.md) e [fluxos](fluxos-principais.md).
+- [Triagens](../regras-negocio/triagens.md), [recuperação](../referencia/submissoes.md) e [contratos HTTP](../referencia/contratos.md).
+- [Ciclo de modelos](../repositorios/medis-modelos/ciclo-de-vida.md) e [runtime](../repositorios/medis-modelos/runtime.md).
+- [Geodados](../regras-negocio/geodados.md), [privacidade](../seguranca/privacidade.md) e [operação](../operacao/ambiente.md).

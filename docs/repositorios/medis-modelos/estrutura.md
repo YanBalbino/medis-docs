@@ -1,28 +1,31 @@
-# `medis-modelos` — Estrutura
+# `medis-modelos` — estrutura e fronteiras
 
-## Estrutura principal atual
+**Natureza:** mapa de implementação. **Base:** [fontes](../../referencia/fontes-e-escopo.md).
 
 ```text
+prediction_models/       configuração, middleware e URLs Django
 modelos/
-  covid_predicao_internacao/
-  covid_predicao_mortalidade/
-  services/
-prediction_models/
-scripts/
-manage.py
+  runtime/               protocolo, registry, staging, supervisor e runner
+  management/commands/   worker e limpeza de cache
+  migrations/            persistência de publicação/inferência
+  tests/                 contratos, runtime e integração Docker
+scripts/                 validação estática, staging e ferramentas de autoria
+runtime/                 Dockerfile e dependências da imagem controlada
+manage.py                comandos Django
 ```
 
-## Leitura inicial da estrutura
+| Fronteira | Referências |
+|---|---|
+| Validação sem executar artefato | `modelos/metadata_validation.py`, `scripts/validate_metadata.py` |
+| Persistência | `modelos/models.py`, migrations |
+| Pacotes/publicações | `modelos/runtime/packages.py`, `publications.py`, `registry.py` |
+| Execução isolada | `protocol.py`, `client.py`, `transport.py`, `supervisor.py`, `sandbox.py`, `worker.py` em `modelos/runtime/` |
+| Operação | Comandos `process_model_publications`, `prune_inference_responses` |
 
-- `modelos/` — diretórios de modelos e serviços associados
-- `modelos/services/` — suporte à carga e execução
-- `prediction_models/` — componentes auxiliares do serviço
-- `scripts/` — automações locais
-- `manage.py` — entrada do Django
+Worker/runner de sandbox e comando worker de publicações são responsabilidades distintas, mesmo quando nomes de arquivos se aproximam.
 
-## Próximos detalhamentos
+Diretórios históricos `covid_predicao_*` e serviços legados não constituem fonte do catálogo ativo. `.runtime/` guarda estado/pacotes locais privados; não é fonte versionada, diretório estático público ou evidência de release reproduzível.
 
-- estrutura interna de cada modelo
-- convenções de metadados
-- endpoints reais
-- fluxo de carga e cache
+SQLite é persistência atual do Django; PostgreSQL é do NestJS. Não tratar presença de banco local como permissão para consultá-lo, apagá-lo ou migrá-lo.
+
+Veja [ambiente](../../operacao/ambiente.md) e [runtime](runtime.md).

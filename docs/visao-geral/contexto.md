@@ -1,35 +1,38 @@
-# Contexto do Sistema
+# Contexto do sistema
+
+**Natureza:** alvo funcional. **Base:** [fontes e escopo](../referencia/fontes-e-escopo.md).
 
 ## Propósito
 
-O Medis é um sistema digital de pré-triagem e encaminhamento de pacientes que utiliza regras estruturais e modelos de Aprendizagem de Máquina treinados para apoiar esses fluxos na área da saúde.
+MeDiS é um sistema de apoio à pré-triagem em saúde, com questionários por regras e modelos de Aprendizagem de Máquina. Reúne conteúdo sobre doenças, resultados persistidos, histórico próprio, administração e visualização geográfica controlada.
 
-## Problema que sistema resolve
+Pré-triagem **não é diagnóstico**, confirmação de caso ou substituição de avaliação profissional. Encaminhamento, neste escopo, significa orientação apresentada ao usuário; não implica agenda, regulação de vagas, prontuário integrado ou atendimento garantido.
 
-Sistema centraliza:
+## Atores
 
-- autenticação de usuários
-- consulta de doenças e informações associadas
-- triagem baseada em questionários
-- triagem baseada em modelos de predição
-- registro de histórico de triagens
-- administração de dados clínicos e operacionais
+- **Visitante:** consulta conteúdo público e acessa cadastro/login.
+- **USER:** realiza triagem para si, consulta/exclui próprio histórico e gerencia campos permitidos de perfil.
+- **ADMIN:** mantém conteúdo e configuração de triagem, associa modelos e gerencia seu ciclo técnico pelo gateway.
+- **Responsáveis clínico e de privacidade:** aprovam finalidade, critérios e políticas necessárias ao uso com pessoas. São responsabilidades de governança, não novos papéis de API já definidos.
+- **Serviços:** NestJS aplica regras/autorização; Django identifica o serviço chamador e executa apenas operações técnicas permitidas.
 
-## Atores principais
+Ser ADMIN não concede acesso clínico irrestrito a outros usuários. Qualquer exceção exige política explícita.
 
-- **Paciente/usuário final** — realiza cadastro, login, consulta informações e executa triagens
-- **Administrador** — mantém doenças, perguntas, sintomas, critérios, unidades e modelos
-- **Sistema de backend** — orquestra regras de negócio, persistência e integrações
-- **Serviço de modelos** — expõe descrição e execução de modelos preditivos
+## Escopo final
 
-## Princípios para documentação
+1. Sessão segura e distinção entre conteúdo público e ações autenticadas.
+2. Uma configuração ativa por doença: `RULES` ou `MODEL` associado/publicado.
+3. Submissão, recuperação de falhas, snapshots, histórico e exclusão próprios.
+4. Perfil e credenciais separados das operações administrativas.
+5. Administração de entidades e de versões imutáveis de modelos.
+6. Mapas com localização válida/permitida, precisão e proteção de pequenos grupos.
+7. Operação verificável, backup/restauração e observabilidade sem payload sensível.
 
-- visão macro primeiro
-- detalhes específicos depois
-- rastreabilidade para código real
-- linguagem orientada a domínio
-- atualização incremental
+## Limites
 
-## Escopo desta seção
+- Dados e resultados do MeDiS não alimentam treino, recalibração ou criação de datasets.
+- Testes sintéticos e publicação técnica não comprovam validade clínica nem epidemiológica.
+- Regressão, modelos lentos assíncronos, dependências arbitrárias, escala horizontal e novos formatos executáveis não são entregas implícitas da V1.
+- Retenção, consentimento/base aplicável, critérios clínicos e alvo de deploy precisam de decisões e evidências próprias.
 
-Esta seção descreve sistema em nível conceitual. Detalhes de implementação ficam nas páginas de cada repositório.
+Veja [privacidade](../seguranca/privacidade.md) e [pendências](../decisoes/pendencias.md). Encerramento técnico e liberação para uso com pessoas são marcos diferentes.

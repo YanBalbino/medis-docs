@@ -1,404 +1,146 @@
-# Contrato de `metadata.json`
+# Contrato de metadata V1
 
-## Objetivo
+**Natureza:** referência canônica de pacote/schema nesta documentação. **Base:** contrato V1 §7, validador estático e política do runtime, identificados em [fontes](../../referencia/fontes-e-escopo.md).
 
-Definir formato oficial para descrever modelos de predição no MeDiS.
+Metadata relaciona interface, codificação de treino, classes e identidade do modelo. JSON estruturalmente válido não prova compatibilidade do artefato, semântica clínica, publicação ou aprovação.
 
-O metadata é consumido por:
+## Pacote e identidade
 
-- serviço Django, durante carga e predição
-- frontend, para montar formulários dinamicamente
-- administradores, para identificar e versionar modelos
-- documentação e ferramentas de validação
+Pacote de upload contém `artifact` e `metadata.json`, com slug/versão informados no multipart. Metadata é obrigatória. Código Python adicional, instalação livre de dependências e comandos de upload não integram a V1.
 
-> Esta página formaliza contrato atual e proposta de formato canônico. Ela não altera automaticamente modelos ou código.
+- `schemaVersion="1.0"` identifica o formato.
+- `model.slug` identifica família, com `^[a-z0-9]+(?:_[a-z0-9]+)*$`.
+- `model.version` identifica versão imutável, por exemplo `0.1.0-doc.1`; mesma versão não sobrescreve conteúdo diferente.
+- Servidor calcula SHA-256 de artefato e metadata normalizada; identidade e relatório são conferidos no registry.
+- `publicationStatus`, `runtimeValidated` e `review.status` recebidos não autorizam publicação/aprovação. Staging normaliza flags e revisão para pendente.
 
-## Estrutura mínima
+O catálogo vem do registry, não da descoberta de diretórios ou edição manual do JSON. Binário não fica no Git nem em diretório público. Veja [ciclo de vida](ciclo-de-vida.md).
 
-Cada modelo deve possuir diretório próprio:
+## Exemplo técnico completo
 
-```text
-modelos/
-  meu_modelo/
-    __init__.py
-    metadata.json
-    modelo.pkl ou modelo.pk1
-```
+Baixe [metadata-tecnico-v1.json](../../exemplos/metadata-tecnico-v1.json). É um **draft sintético sem artefato associado**, não um modelo pronto para publicação ou uso clínico. Não contém métricas fictícias nem aprovação forjada. `artifactHash` zerado é marcador ilustrativo exigido pelo formato do validador, não identidade verificada. Deve passar validação estrutural em modo draft com pendências explícitas; não deve ser aprovado no modo publication.
 
-`medis-modelos` descobre subdiretórios contendo `metadata.json` e carrega o módulo Python correspondente.
+### Campos principais
 
-## Formato canônico
-
-```json
-{
-  "model": {
-    "slug": "covid_predicao_mortalidade",
-    "name": "Covid Predição Mortalidade",
-    "version": "1.0.0",
-    "description": "Modelo de predição usando GradientBoostingClassifier",
-    "algorithm": "GradientBoostingClassifier",
-    "library": "sklearn",
-    "prediction_type": "mortalidade",
-    "n_features": 8,
-    "created_at": "2026-05-29T18:06:19.594080",
-    "updated_at": "2026-05-29T18:06:19.594080"
-  },
-  "features": [
-    {
-      "name": "faixaetaria",
-      "label": "Faixa etária",
-      "type": "int",
-      "field_type": "select",
-      "required": true,
-      "order": 1,
-      "description": "Categoria etária do paciente",
-      "options": [
-        {
-          "label": "0-11 anos",
-          "value": 0
-        },
-        {
-          "label": "12-17 anos",
-          "value": 1
-        }
-      ]
-    }
-  ],
-  "output": {
-    "type": "mortalidade",
-    "positive_class_index": 0,
-    "thresholds": {
-      "low": 0.15,
-      "high": 0.4
-    },
-    "messages": {
-      "low": "Risco baixo de mortalidade",
-      "moderate": "Risco moderado de mortalidade",
-      "high": "Risco alto de mortalidade"
-    }
-  }
-}
-```
-
----
-
-## 1. Seção `model`
-
-Identifica modelo e fornece informações para interface, administração e rastreabilidade.
-
-| Campo | Tipo | Obrigatório | Descrição |
-|---|---|---:|---|
-| `slug` | string | sim | Identificador único usado nas URLs |
-| `name` | string | sim | Nome exibido ao usuário |
-| `version` | string | recomendado | Versão do modelo/metadados |
-| `description` | string | recomendado | Descrição funcional |
-| `algorithm` | string | recomendado | Algoritmo usado |
-| `library` | string | recomendado | Biblioteca de treinamento/execução |
-| `prediction_type` | string | recomendado | Resultado previsto, por exemplo `mortalidade` |
-| `n_features` | integer | recomendado | Número esperado de features |
-| `created_at` | ISO 8601 string | recomendado | Data de criação |
-| `updated_at` | ISO 8601 string | recomendado | Data da última atualização |
-
-### Regras
-
-- `slug` deve estar em snake_case
-- usar somente letras minúsculas, números e `_`
-- `slug` deve corresponder ao diretório do modelo
-- `name` e `description` são nomes canônicos
-- `nome` e `descricao` pertencem ao formato legado e não devem ser usados em novos modelos
-
-Exemplo válido:
-
-```text
-covid_predicao_mortalidade
-```
-
-Exemplos inválidos:
-
-```text
-Covid Predição Mortalidade
-covid-predicao-mortalidade
-covid/predicao
-```
-
----
-
-## 2. Seção `features`
-
-`features` é lista ordenada de campos que modelo espera receber.
-
-### Campos de feature
-
-| Campo | Tipo | Obrigatório | Descrição |
-|---|---|---:|---|
-| `name` | string | sim | Nome técnico enviado ao modelo |
-| `label` | string | recomendado | Nome exibido na interface |
-| `type` | string | sim | Tipo do valor enviado ao modelo |
-| `field_type` | string | sim | Tipo de controle visual |
-| `required` | boolean | sim | Indica se campo deve ser preenchido |
-| `order` | integer | sim | Ordem de exibição |
-| `description` | string | recomendado | Explicação do campo |
-| `options` | array | condicional | Opções para campos enumerados |
-| `validation` | object | condicional | Limites e regras numéricas |
-| `unit` | string | opcional | Unidade de medida |
-
-### Valores aceitos em `type`
-
-Valores atuais observados:
-
-- `int`
-- `float`
-- `number`
-- `bool`
-- `string`
-
-O valor deve corresponder ao tipo realmente aceito pelo artefato de ML.
-
-### Valores aceitos em `field_type`
-
-Valores usados pelo frontend:
-
-- `select` — seleção entre opções
-- `radio` — escolha única visível
-- `checkbox` — seleção booleana ou múltipla, conforme implementação
-- `number` — entrada numérica
-
-### `options`
-
-Usar lista de objetos, não mapa:
-
-```json
-"options": [
-  {
-    "label": "Sim",
-    "value": 1
-  },
-  {
-    "label": "Não",
-    "value": 0
-  }
-]
-```
-
-Regras:
-
-- `label` é texto de apresentação
-- `value` é valor enviado ao modelo
-- valores devem ser compatíveis com `type`
-- ordem da lista deve ser preservada
-
-### `validation`
-
-Para campos numéricos:
-
-```json
-"validation": {
-  "min": 0,
-  "max": 120
-}
-```
-
-Campos possíveis:
-
-- `min`
-- `max`
-
-Frontend usa esses valores para validação visual. Serviço de modelos deve continuar validando requisitos essenciais no backend do modelo.
-
----
-
-## 3. Seção `output`
-
-Descreve resultado, interpretação e classe positiva.
-
-| Campo | Tipo | Obrigatório | Descrição |
-|---|---|---:|---|
-| `type` | string | recomendado | Tipo de resultado previsto |
-| `positive_class_index` | integer | sim para classificadores | Índice da classe positiva em `predict_proba` |
-| `thresholds.low` | number | recomendado | Limite superior de risco baixo |
-| `thresholds.high` | number | recomendado | Limite superior de risco moderado |
-| `messages.low` | string | recomendado | Mensagem para risco baixo |
-| `messages.moderate` | string | recomendado | Mensagem para risco moderado |
-| `messages.high` | string | recomendado | Mensagem para risco alto |
-
-### Thresholds
-
-Thresholds são representados entre `0` e `1` no metadata:
-
-```json
-"thresholds": {
-  "low": 0.15,
-  "high": 0.4
-}
-```
-
-O serviço converte esses valores para percentual ao produzir interpretação.
-
-Regra atual:
-
-- `probability <= low` — baixo
-- `low < probability <= high` — moderado
-- `probability > high` — alto
-
-### `positive_class_index`
-
-Define qual posição de `predict_proba` representa classe positiva.
-
-Exemplo:
-
-```python
-probabilities = model.predict_proba(data)
-positive_probability = probabilities[0][positive_class_index]
-```
-
-Valor não pode ser escolhido por convenção genérica. Deve corresponder à ordem real de `model.classes_`.
-
-> Valor incorreto pode inverter interpretação clínica do resultado.
-
----
-
-## 4. Contrato de request de predição
-
-O request para Django deve usar nomes técnicos de features:
-
-```json
-{
-  "faixaetaria": 5,
-  "qntVacinas": 2,
-  "dorDeCabeca": 1,
-  "diabetes": 0
-}
-```
-
-Regras:
-
-- enviar valores compatíveis com cada feature
-- incluir todos os campos `required: true`
-- não usar labels como chaves
-- não incluir dados de contexto clínico que não sejam features
-- contexto de usuário, doença e geolocalização pertence ao backend, não ao modelo
-
-## 5. Contrato de response de predição
-
-Resposta atual típica:
-
-```json
-{
-  "model": {
-    "slug": "covid_predicao_mortalidade",
-    "name": "Covid Predição Mortalidade"
-  },
-  "request": {
-    "faixaetaria": 5,
-    "diabetes": 0
-  },
-  "message": "Risco baixo de mortalidade",
-  "probability": 12.4
-}
-```
-
-Campos:
-
-- `model` — resumo do modelo usado
-- `request` — parâmetros recebidos
-- `message` — interpretação textual
-- `probability` — probabilidade percentual
-
-## 6. Compatibilidade legada
-
-Formato antigo documentado em README usava:
-
-```json
-{
-  "model": {
-    "slug": "modelo_1",
-    "nome": "Modelo 1",
-    "descricao": "Descrição"
-  },
-  "params": {
-    "param1": {
-      "title": "Parâmetro 1",
-      "options": {
-        "Sim": 1,
-        "Não": 0
-      }
-    }
-  }
-}
-```
-
-Esse formato não deve ser usado para novos modelos.
-
-### Diferenças
-
-| Legado | Canônico |
+| Seção/campo | Regra |
 |---|---|
-| `nome` | `name` |
-| `descricao` | `description` |
-| `params` | `features` |
-| `options` como mapa | `options` como lista |
-| sem `output` estruturado | `output` com thresholds e classe positiva |
+| `schemaVersion` | Versão de contrato suportada; desconhecida é rejeitada |
+| `publicationStatus`, `runtimeValidated` | Flags de compatibilidade; estado confiável vem do registry/relatório |
+| `artifactHash` | SHA-256 no formato exigido pela CLI; sem artefato, verificação continua pendente; staging calcula/confere identidade real |
+| `model` | Slug, versão, nome, descrição, algoritmo, biblioteca/versão, formato, tarefa, finalidade e limitações |
+| `training` | Origem/proveniência, data, definição do target e métricas aplicáveis; pendência deve continuar explícita |
+| `preprocessing` | Transformações executáveis empacotadas; texto descritivo não substitui pipeline |
+| `features` | Entradas tipadas, ordenadas e semanticamente codificadas |
+| `output` | Classes por valor, target e política de interpretação |
+| `validationCases` | Casos sintéticos executáveis; nome/params e expectativas quando disponíveis |
+| `review` | Declaração submetida, nunca evidência suficiente de aprovação |
 
-Se compatibilidade for necessária, ela deve existir em adaptador explícito, não em formatos ambíguos misturados.
+O contrato pretende descrições, proveniência e evidências completas para uso com pessoas. Testes técnicos internos podem manter pendências clínicas permitidas pelo worker; não preencher métricas/semântica inventadas para satisfazer validação.
 
-## 7. Validação antes de disponibilizar modelo
-
-Checklist:
-
-- [ ] slug válido e único
-- [ ] `metadata.json` é JSON válido
-- [ ] `model.slug` corresponde ao diretório
-- [ ] arquivo `.pkl`/`.pk1` abre corretamente
-- [ ] modelo possui features identificáveis
-- [ ] `n_features` corresponde às features declaradas
-- [ ] cada feature possui `name`, `type`, `field_type`, `required` e `order`
-- [ ] opções correspondem ao tipo do campo
-- [ ] thresholds estão entre `0` e `1`
-- [ ] `positive_class_index` corresponde a `model.classes_`
-- [ ] predição de teste retorna probabilidade válida
-- [ ] mensagem de cada faixa foi revisada
-- [ ] metadata e artefato têm mesma versão lógica
-
-## 8. Inconsistências atuais a corrigir
-
-### Índice padrão da classe positiva
-
-Há diferença entre código de geração e execução:
-
-- geração automática informa `positive_class_index = 0` como padrão
-- `MLModel.predict()` usa fallback `1` quando campo não existe
-
-Decisão necessária: exigir campo explicitamente ou definir um único padrão validado.
-
-### Campos opcionais no frontend
-
-Frontend espera alguns campos modernos, como `model_info`, `features` e `output`. O contrato canônico deve usar `model`, `features` e `output`, mantendo transformação centralizada se houver legado.
-
-### Validação do schema
-
-O importador valida compatibilidade do arquivo de modelo, mas metadata também precisa de validação estrutural e semântica completa.
-
-## 9. Versionamento do contrato
-
-Quando formato mudar de modo incompatível, adicionar versão explícita:
+## Features
 
 ```json
 {
-  "schema_version": "1.0",
-  "model": {},
-  "features": [],
-  "output": {}
+  "name": "indicador",
+  "label": "Indicador sintético",
+  "description": "Valor binário criado somente para demonstrar o contrato.",
+  "dataType": "integer",
+  "fieldType": "radio",
+  "sourceType": "QUESTION",
+  "required": true,
+  "order": 1,
+  "options": [
+    { "label": "Ausente", "value": 0 },
+    { "label": "Presente", "value": 1 }
+  ]
 }
 ```
 
-Até versão ser implementada no código, esta documentação considera formato canônico como `1.0` conceitual.
+| Campo | Significado |
+|---|---|
+| `name` | Chave técnica enviada em params, não label |
+| `label`, `description` | Pergunta/apresentação e contexto semântico |
+| `dataType` | `integer`, `number`, `boolean` ou `string` |
+| `fieldType` | `number`, `select`, `radio` ou `checkbox` |
+| `sourceType` | Origem da feature; caminho V1 executável suporta `QUESTION` |
+| `required` | Caminho técnico atual exige `true`; ausentes precisam de suporte executável explícito |
+| `order` | Sequência contígua a partir de 1, sem repetição, coerente com artefato |
+| `unit` | Unidade quando aplicável; não inferir unidade por nome |
+| `options` | Lista `label/value`, com valores únicos do tipo declarado |
+| `validation` | `minimum`, `maximum`, `step` quando aplicáveis; limites coerentes com opções e estimador |
 
-## Referências de implementação
+`0` e `false` são respostas válidas, não ausência. Booleano não deve ser confundido com inteiro. Checkbox não implica array/múltipla seleção: params V1 são escalares; só usar controle/codificação que consumidor e modelo suportem.
 
-- `medis-modelos/modelos/base_model.py`
-- `medis-modelos/modelos/api.py`
-- `medis-modelos/modelos/services/models_crud.py`
-- `medis-modelos/modelos/introspection.py`
-- `medis-modelos/scripts/generate_metadata.py`
-- `medis-front/src/utils/queries.ts`
-- `medis-front/src/components/DynamicPredictionForm.tsx`
+Nomes devem ser únicos e compatíveis com DTO de params. Para número, impedir não finitos; para string/opções, limitar tamanho e conjunto admitido. Validação frontend é UX; backend/Django/runtime revalidam.
+
+## Preprocessing e capacidade suportada
+
+Ordem, imputação, normalização, encoding e transformações devem existir no pipeline/artefato ou em componente executável versionado aceito. Não replicar fórmulas arbitrárias no frontend nem executar texto da metadata.
+
+| Vocabulário/possibilidade | Capacidade V1 de referência |
+|---|---|
+| Classificação binária/multiclasse | Suportada conforme classes e `predict_proba` |
+| Regressão | Fora do escopo |
+| `pickle` | Executado somente em sandbox |
+| ONNX/skops | Nomes conhecidos pelo validador, sem execução entregue/obrigatória |
+| `DERIVED`, entradas opcionais | Exigem implementação coordenada; não suportadas no caminho atual |
+| Bibliotecas/dependências arbitrárias | Não instaladas a partir do upload |
+
+Runner de referência exige scikit-learn compatível com imagem, `predict_proba`, `n_features_in_` e `feature_names_in_` coerentes. A imagem atual declara scikit-learn `1.5.2`; isso é baseline do runtime, não promessa de suporte universal a versões.
+
+## Classes, target e probabilidades
+
+```json
+{
+  "classes": [
+    { "value": 0, "code": "CLASSE_A", "label": "Classe A" },
+    { "value": 1, "code": "CLASSE_B", "label": "Classe B" }
+  ],
+  "targetClass": { "value": 0 },
+  "riskBands": []
+}
+```
+
+- `BINARY_CLASSIFICATION` exige duas classes; `MULTICLASS_CLASSIFICATION`, ao menos duas.
+- Valores/códigos são únicos e devem corresponder a `model.classes_` pelo valor/tipo real.
+- Target é identificado por valor, inclusive `0`; nunca pressupor “positivo = coluna 1”.
+- Runtime associa cada probabilidade à classe real e deriva classe prevista do vetor; cliente não reinterpreta índice.
+- Resposta usa probabilidades finitas `0..1`, vetor coerente e soma válida. Percentual é formatação, não contrato HTTP.
+
+Novo pacote não aceita `positive_class_index`, `output.thresholds` ou `output.messages`. Enquanto não houver workflow clínico confiável, não ativar `riskBands` não vazios, mesmo com `review.status=APPROVED` declarado no upload. Resultado técnico usa `band=null`, `message=""`; disclaimer não é orientação clínica aprovada.
+
+## Validação em camadas
+
+1. **Estrutural/estática:** JSON/schema, slug/versão, nomes/ordem/tipos, opções, classes/target e hash quando houver artefato. Não carrega pickle.
+2. **Staging:** bytes privados imutáveis e hashes calculados pelo servidor; estado/revisão normalizados.
+3. **Executável:** sandbox confere biblioteca, features/classes, preprocessing, casos e probabilidades; relatório vincula artefato, metadata e digest da imagem.
+4. **Publicação técnica:** registry exige relatório e integridade; troca versão ativa atomicamente.
+5. **Qualificação clínica:** processo humano independente por versão/hash; não é resultado do validador.
+
+Modo `draft` pode retornar `valid=true` com `pending`; modo estático `publication` exige campos/revisão e pode rejeitar pacote tecnicamente testável. Nenhum deles publica ou comprova aprovação. Worker usa política técnica explícita de pendências permitidas, não um `APPROVED` fictício.
+
+CLI estática, no checkout `medis-modelos` com ambiente Python preparado:
+
+```bash
+venv/bin/python scripts/validate_metadata.py \
+  ../medis-docs/docs/exemplos/metadata-tecnico-v1.json \
+  --slug modelo_exemplo --mode draft
+```
+
+Caminho acima pressupõe checkouts irmãos. Para uso independente do site, baixe o JSON e substitua pelo caminho local. Sem artefato não há validação de hash/carga nem inferência. Guia de execução isolada: [runtime](runtime.md).
+
+## Compatibilidade legada
+
+`schema_version`, `field_type`, `type` de feature, `nome/descricao`, `params` como descrição de perguntas e saída percentual pertencem a formatos antigos. Não misturar nomes em novos pacotes.
+
+Adaptador legado, quando necessário e explicitamente suportado, deve normalizar para V1 e verificar classes por valor. Não aceitar índice ou heurística como evidência clínica. Mudanças incompatíveis exigem revisão coordenada e schemaVersion reconhecida.
+
+## Checklist do autor
+
+- [ ] Identidade/versão e biblioteca correspondem ao artefato, sem sobrescrita.
+- [ ] Perguntas, codificações, unidade, ordem e target têm fonte semântica rastreável.
+- [ ] Pipeline executável, classes/features e casos sintéticos são coerentes.
+- [ ] Não há PII real nos casos de validação nem métricas inventadas.
+- [ ] Pacote executa somente na sandbox controlada e gera relatório ligado aos hashes/digest.
+- [ ] Publicação técnica e revisão clínica permanecem separadas.
+- [ ] Antes do uso com pessoas, finalidade/métricas/calibração/subgrupos e mensagens têm evidência/autorização própria.
